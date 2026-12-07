@@ -103,3 +103,31 @@ test('updateConfig 自愈历史被写成字符串 "true"/"false" 的布尔', asy
   assert.match(text, /^no_sleep: false$/m)
   assert.match(text, /^  full_scan: false$/m)
 })
+
+test('cnvd_cookie 写入、掩码返回与掩码值保留', async () => {
+  // base 没有 proxy 行，覆盖「缺键追加」路径
+  fs.writeFileSync(cfgPath, base, 'utf8')
+  const { updateConfig, getConfig } = await import('./config.js?bust=cnvd')
+
+  // 默认为空，掩码返回空字符串
+  assert.equal(getConfig().cnvd_cookie, '')
+
+  // 写入真实 Cookie
+  const out = updateConfig({ cnvd_cookie: 'SESSION=abc123; __jsluid_s=xyz' })
+  let text = fs.readFileSync(cfgPath, 'utf8')
+  assert.match(text, /^cnvd_cookie: "SESSION=abc123; __jsluid_s=xyz"$/m)
+  assert.equal(out.cnvd_cookie, 'SESSIO****_s=xyz')
+
+  // 掩码值回传时保留原值
+  const masked = getConfig().cnvd_cookie
+  assert.ok(masked.includes('****'))
+  updateConfig({ cnvd_cookie: masked })
+  assert.match(fs.readFileSync(cfgPath, 'utf8'), /^cnvd_cookie: "SESSION=abc123; __jsluid_s=xyz"$/m)
+
+  // reveal 时返回原值
+  assert.equal(getConfig({ reveal: true }).cnvd_cookie, 'SESSION=abc123; __jsluid_s=xyz')
+
+  // 清空 Cookie
+  updateConfig({ cnvd_cookie: '' })
+  assert.match(fs.readFileSync(cfgPath, 'utf8'), /^cnvd_cookie: ""$/m)
+})

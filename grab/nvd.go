@@ -26,21 +26,16 @@ const (
 	NVDWatchWindowDays = 7
 )
 
-// nvdSeverityLevels maps internal severities (>= medium) to the values accepted
-// by the NVD cvssV3Severity query parameter. NVD only accepts one value per request,
-// so we iterate them and merge the results.
-var nvdSeverityLevels = []struct {
-	query    string
-	severity SeverityLevel
-}{
-	{"CRITICAL", Critical},
-	{"HIGH", High},
-	{"MEDIUM", Medium},
-}
+// nvdSeverityLevels is obsolete: the crawler now pulls every CVE in the watch
+// window regardless of severity (including LOW and unrated ones), so the
+// collection is complete. Severity is derived per-CVE from its own CVSS
+// metrics instead of being used as an API query filter.
+// 推送规则不变：IsValuable 仍只放行 medium 及以上，低危/未评级仅入库展示。
 
-// NVDCrawler fetches high valuable CVE records from the NVD CVE API.
-// It only returns CVEs whose CVSS v3 base score >= 4.0 (medium/critical/high),
-// published within the recent NVDWatchWindowDays, so the data volume stays small.
+// NVDCrawler fetches CVE records from the NVD CVE API.
+// It returns ALL CVEs published within the recent NVDWatchWindowDays,
+// including LOW and unrated ones (collection is complete).
+// Push rules are unchanged: IsValuable still gates pushing to >= medium.
 type NVDCrawler struct {
 	client *req.Client
 	log    *golog.Logger
@@ -70,8 +65,8 @@ func (c *NVDCrawler) ProviderInfo() *Provider {
 }
 
 func (c *NVDCrawler) GetUpdate(ctx context.Context, pageLimit int) ([]*VulnInfo, error) {
-	// Three severity queries are issued in sequence; give enough headroom so a
-	// slow NVD response does not blow the whole tick's deadline.
+	// A single unfiltered query covers the whole watch window; give enough
+	// headroom so a slow NVD response does not blow the whole tick's deadline.
 	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 
@@ -79,18 +74,14 @@ func (c *NVDCrawler) GetUpdate(ctx context.Context, pageLimit int) ([]*VulnInfo,
 	pubStart := now.AddDate(0, 0, -NVDWatchWindowDays).Format("2006-01-02T15:04:05.000")
 	pubEnd := now.Format("2006-01-02T15:04:05.000")
 
-	var results []*VulnInfo
-	for _, lv := range nvdSeverityLevels {
-		if err := ctx.Err(); err != nil {
-			return results, err
-		}
-		vulns, err := c.fetchSeverity(ctx, lv.query, lv.severity, pubStart, pubEnd, pageLimit)
-		if err != nil {
-			return results, errors.Wrapf(err, "fetch severitiy %s", lv.query)
-		}
-		c.log.Infof("got %d vulns with severity %s", len(vulns), lv.query)
-		results = append(results, vulns...)
+	results, err := c.fetchWindow(ctx, pubStart, pubEnd, pageLimit)
+	if err != nil && len(results) == 0 {
+		return nil, err
 	}
+	if err != nil {
+		c.log.Warnf("partial nvd fetch failed after %d vulns: %s", len(results), err)
+	}
+	c.log.Infof("got %d vulns in watch window (all severities)", len(results))
 
 	// keep a stable order: newest published first
 	sort.SliceStable(results, func(i, j int) bool {
@@ -99,8 +90,9 @@ func (c *NVDCrawler) GetUpdate(ctx context.Context, pageLimit int) ([]*VulnInfo,
 	return results, nil
 }
 
-// fetchSeverity pulls up to pageLimit pages of a single NVD severity level.
-func (c *NVDCrawler) fetchSeverity(ctx context.Context, severityQuery string, severity SeverityLevel, pubStart, pubEnd string, pageLimit int) ([]*VulnInfo, error) {
+// fetchWindow pulls up to pageLimit pages of ALL CVEs published within
+// [pubStart, pubEnd), with no severity filter — collection is complete.
+func (c *NVDCrawler) fetchWindow(ctx context.Context, pubStart, pubEnd string, pageLimit int) ([]*VulnInfo, error) {
 	var results []*VulnInfo
 
 	startIndex := 0
@@ -109,8 +101,8 @@ func (c *NVDCrawler) fetchSeverity(ctx context.Context, severityQuery string, se
 			return results, err
 		}
 
-		u := fmt.Sprintf("%s?resultsPerPage=%d&startIndex=%d&cvssV3Severity=%s&pubStartDate=%s&pubEndDate=%s",
-			NVDCVEAPI, NVDResultsPerPage, startIndex, severityQuery, url.QueryEscape(pubStart), url.QueryEscape(pubEnd))
+		u := fmt.Sprintf("%s?resultsPerPage=%d&startIndex=%d&pubStartDate=%s&pubEndDate=%s",
+			NVDCVEAPI, NVDResultsPerPage, startIndex, url.QueryEscape(pubStart), url.QueryEscape(pubEnd))
 
 		var resp nvdCVEResponse
 		res, err := c.client.R().SetContext(ctx).AddRetryCondition(
@@ -132,7 +124,7 @@ func (c *NVDCrawler) fetchSeverity(ctx context.Context, severityQuery string, se
 		}
 
 		for _, item := range resp.Vulnerabilities {
-			vuln, ok := c.parseCVE(item.Cve, severity)
+			vuln, ok := c.parseCVE(item.Cve)
 			if ok {
 				results = append(results, vuln)
 			}
@@ -156,11 +148,56 @@ func (c *NVDCrawler) fetchSeverity(ctx context.Context, severityQuery string, se
 	return results, nil
 }
 
-func (c *NVDCrawler) parseCVE(cve nvdCVE, severity SeverityLevel) (*VulnInfo, bool) {
+// deriveSeverity derives the severity level from the CVE's own CVSS metrics:
+// prefer the NVD-provided v3.1/v3.0 baseSeverity, fall back to score bands
+// (v2 or otherwise), and use Unknown when no score exists at all.
+func deriveSeverity(cve nvdCVE) SeverityLevel {
+	for _, metrics := range [][]nvdCvssMetricV3{cve.Metrics.CvssMetricV31, cve.Metrics.CvssMetricV30} {
+		for _, m := range metrics {
+			if m.Type == "Primary" {
+				return mapNvdSeverity(m.CvssData.BaseSeverity)
+			}
+		}
+		if len(metrics) > 0 {
+			return mapNvdSeverity(metrics[0].CvssData.BaseSeverity)
+		}
+	}
+	score, _ := extractCvss(cve)
+	switch {
+	case score >= 9.0:
+		return Critical
+	case score >= 7.0:
+		return High
+	case score >= 4.0:
+		return Medium
+	case score > 0:
+		return Low
+	default:
+		return Unknown
+	}
+}
+
+func mapNvdSeverity(s string) SeverityLevel {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "CRITICAL":
+		return Critical
+	case "HIGH":
+		return High
+	case "MEDIUM":
+		return Medium
+	case "LOW":
+		return Low
+	default:
+		return Unknown
+	}
+}
+
+func (c *NVDCrawler) parseCVE(cve nvdCVE) (*VulnInfo, bool) {
 	cveID := strings.TrimSpace(cve.ID)
 	if cveID == "" {
 		return nil, false
 	}
+	severity := deriveSeverity(cve)
 
 	// title & description: prefer english, fallback to any language
 	description := ""
@@ -404,7 +441,8 @@ func marshalJSON(v any) string {
 }
 
 func (c *NVDCrawler) IsValuable(info *VulnInfo) bool {
-	// the service already filtered by severity >= medium, keep it as a local guard
+	// collection is complete (all severities), but pushing still requires
+	// medium or higher — LOW and unrated vulns are stored for the dashboard only.
 	return info.Severity == Medium || info.Severity == High || info.Severity == Critical
 }
 

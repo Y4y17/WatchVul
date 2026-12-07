@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   db, ROOT, CONFIG_PATH, DB_PATH, now, hashPassword, verifyPassword, cleanTime,
-  sourceOf, rowToVuln, audit, getSchemaInfo, parseJSON,
+  sourceOf, rowToVuln, audit, getSchemaInfo, parseJSON, SOURCE_LABELS,
   getAuditRetention, pruneAuditLogs,
 } from './db.js'
 import {
@@ -386,6 +386,15 @@ function vulnFilter(params) {
   if (params.priority) { where.push("COALESCE(m.priority, 'normal') = ?"); args.push(params.priority) }
   if (params.assignee) { where.push('m.assignee LIKE ?'); args.push(`%${params.assignee}%`) }
   if (params.cveOnly === '1') { where.push("v.cve != ''") }
+  // 入库时间范围（YYYY-MM-DD，含边界）；create_time 为 ISO 字符串，取前 10 位即日期
+  if (params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from)) {
+    where.push('substr(v.create_time, 1, 10) >= ?')
+    args.push(params.from)
+  }
+  if (params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to)) {
+    where.push('substr(v.create_time, 1, 10) <= ?')
+    args.push(params.to)
+  }
   return { wsql: where.length ? `WHERE ${where.join(' AND ')}` : '', args }
 }
 
@@ -577,7 +586,7 @@ function sendXlsx(res, buffer, filename) {
 const SOURCE_COUNT_KEYS = {
   avd: '阿里云AVD', chaitin: '长亭', nox: '微步', oscs: 'OSCS 开源安全',
   threatbook: '微步', seebug: 'Seebug', struts2: 'Struts2', kev: 'CISA KEV',
-  venustech: '启明星辰', nvd: 'NVD',
+  venustech: '启明星辰', nvd: 'NVD', cnvd: 'CNVD',
 }
 
 function getSources() {
@@ -1071,7 +1080,7 @@ export const server = createServer(async (req, res) => {
       const cfg = getConfig()
       const insert = db.prepare(`INSERT OR IGNORE INTO web_sources (name, label, enabled, created_at, updated_at)
                                  VALUES (?, ?, 1, ?, ?)`)
-      for (const name of cfg.sources) insert.run(name, name, now(), now())
+      for (const name of cfg.sources) insert.run(name, SOURCE_LABELS[name] || name, now(), now())
       audit(user, 'source.sync', 'config.yaml', '同步数据源')
       return ok(res, { items: getSources() })
     }

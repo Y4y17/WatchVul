@@ -6,15 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/dop251/goja"
-	"github.com/dop251/goja_nodejs/eventloop"
 	"github.com/imroc/req/v3"
 	"github.com/kataras/golog"
 	"github.com/pkg/errors"
@@ -25,7 +22,7 @@ type SeebugCrawler struct {
 	client *req.Client
 	log    *golog.Logger
 	mu     sync.Mutex
-	wafMu  sync.Mutex // 避免并发重试同时重算 cookie，互相覆盖 jar
+	waf    *JSLWAFSolver
 }
 
 func NewSeebugCrawler() Grabber {
@@ -33,26 +30,8 @@ func NewSeebugCrawler() Grabber {
 		log: golog.Child("[seebug]"),
 	}
 	c.client = c.newClient()
-	c.client.AddCommonRetryCondition(func(resp *req.Response, err error) bool {
-		if err != nil {
-			return !errors.Is(err, context.Canceled)
-		}
-		if resp.StatusCode != 200 {
-			return true
-		}
-		return false
-	}).AddCommonRetryHook(func(resp *req.Response, err error) {
-		if err != nil {
-			return
-		}
-		if resp.StatusCode != 200 {
-			c.log.Warnf("computing cloud waf cookie")
-			if err := c.wafBypass(resp.Request.Context(), resp.Request.URL.String()); err != nil {
-				resp.Err = err
-				c.log.Errorf("bypass waf error, %s", err)
-			}
-		}
-	})
+	c.waf = NewJSLWAFSolver(c.log, c.client, c.newClient)
+	c.waf.Install(c.client)
 	return c
 }
 
@@ -147,7 +126,7 @@ func (t *SeebugCrawler) getPageCount(ctx context.Context) (int, error) {
 			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 			// 521 是加速乐的 JS 挑战页，直接重算 cookie 后重试。
 			if resp.StatusCode == 521 || strings.Contains(resp.String(), "__jsl_clearance") {
-				if bypassErr := t.wafBypass(ctx, "https://www.seebug.org/vuldb/vulnerabilities"); bypassErr != nil {
+				if bypassErr := t.waf.Solve(ctx, "https://www.seebug.org/vuldb/vulnerabilities"); bypassErr != nil {
 					lastErr = fmt.Errorf("HTTP %d, WAF 绕过失败: %w", resp.StatusCode, bypassErr)
 				}
 			}
@@ -275,133 +254,4 @@ func (t *SeebugCrawler) newClient() *req.Client {
 		SetCookieJar(jar).
 		SetCommonHeader("Referer", "https://www.seebug.org/")
 	return client
-}
-
-var scriptRegexp = regexp.MustCompile(`(?m)<script>(.*?)</script>`)
-
-// 如果知道创宇的工作人员对此不满，请提 issue 或直接微信联系我把这个数据源删除
-// 本项目仅获取正常的公开数据，没有恶意抓取行为
-// wafBypass 针对具体失败页面求解 JS cookie（挑战脚本与路径绑定，不能统一用首页）。
-func (t *SeebugCrawler) wafBypass(ctx context.Context, pageURL string) error {
-	t.wafMu.Lock()
-	defer t.wafMu.Unlock()
-
-	u, _ := url.Parse(pageURL)
-	jar, _ := cookiejar.New(nil)
-	// 复用主客户端的有效 cookie（如 __jsluid_s），但丢弃已失效的 clearance cookie，
-	// 否则重算出的 clearance 与服务端会话不匹配，会一直返回 521。
-	if oldJar := t.client.GetClient().Jar; oldJar != nil {
-		seed := make([]*http.Cookie, 0)
-		for _, c := range oldJar.Cookies(u) {
-			if !strings.Contains(c.Name, "jsl_clearance") {
-				seed = append(seed, c)
-			}
-		}
-		jar.SetCookies(u, seed)
-	}
-	client := t.newClient().SetCookieJar(jar)
-
-	getScriptContent := func() (*req.Response, string, error) {
-		resp, err := client.NewRequest().SetContext(ctx).Get(pageURL)
-		if err != nil {
-			return nil, "", err
-		}
-		// get scripts content
-		matches := scriptRegexp.FindStringSubmatch(resp.String())
-		if len(matches) != 2 {
-			return nil, "", fmt.Errorf("invalid response, %s", resp.String())
-		}
-		return resp, matches[1], nil
-	}
-
-	window := map[string]interface{}{
-		"navigator": map[string]interface{}{
-			"userAgent": client.Headers.Get("User-Agent"),
-		},
-	}
-	document := map[string]interface{}{
-		"cookie": "",
-	}
-	location := map[string]interface{}{}
-
-	loop := eventloop.NewEventLoop()
-	defer loop.StopNoWait()
-	go func() {
-		<-ctx.Done()
-		loop.StopNoWait()
-	}()
-
-	loop.Run(func(vm *goja.Runtime) {
-		globals := vm.GlobalObject()
-		_ = globals.Set("window", window)
-		_ = globals.Set("document", document)
-		_ = globals.Set("location", location)
-	})
-	_, scripts, err := getScriptContent()
-	if err != nil {
-		return err
-	}
-	loop.Run(func(runtime *goja.Runtime) {
-		_, err = runtime.RunScript("waf1.js", scripts)
-		if err != nil {
-			t.log.Error(err)
-		}
-	})
-	if err != nil {
-		return err
-	}
-
-	// got computed cookie, like __jsl_clearance_s=1682243210.209|-1|rH5ImJeO2qt0QSZPgIZw4vndVsw%3D;max-age=3600;path=/
-	// insert to cookiejar
-	cookies, err := t.getCookieFromDocument(document)
-	if err != nil {
-		return err
-	}
-	jar.SetCookies(u, cookies)
-
-	// resend request, get the second script
-	_, scripts, err = getScriptContent()
-	if err != nil {
-		// 若第二次请求已经正常（没有挑战脚本），复用已算出的 cookie 即可。
-		if len(jar.Cookies(u)) > 0 {
-			t.client.SetCookieJar(jar)
-			return nil
-		}
-		return err
-	}
-	cookieStr := ""
-	for _, cookie := range jar.Cookies(u) {
-		cookieStr += fmt.Sprintf("%s=%s; ", cookie.Name, cookie.Value)
-	}
-	document["cookie"] = cookieStr
-
-	loop.Run(func(runtime *goja.Runtime) {
-		_, err = runtime.RunScript("waf2.js", scripts)
-		if err != nil {
-			t.log.Error(err)
-		}
-	})
-	if err != nil {
-		return err
-	}
-
-	cookies, err = t.getCookieFromDocument(document)
-	if err != nil {
-		return err
-	}
-	jar.SetCookies(u, cookies)
-	t.client.SetCookieJar(jar)
-	return ctx.Err()
-}
-
-func (t *SeebugCrawler) getCookieFromDocument(doc map[string]interface{}) ([]*http.Cookie, error) {
-	cookieStr, ok := doc["cookie"].(string)
-	if !ok {
-		return nil, fmt.Errorf("invalid cookie value, %+v", doc)
-	}
-	cookieHelper := &http.Response{
-		Header: map[string][]string{"Set-Cookie": {cookieStr}},
-	}
-	cookies := cookieHelper.Cookies()
-	return cookies, nil
 }

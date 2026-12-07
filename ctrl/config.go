@@ -57,8 +57,12 @@ type WatchVulnAppConfig struct {
 	AIFilter       AIFilterConfig      `yaml:"ai_filter" json:"ai_filter"`
 	Pusher         []map[string]string `yaml:"pusher" json:"pusher"`
 	Proxy          string              `yaml:"proxy" json:"proxy"`
-	SkipTLSVerify  bool                `yaml:"skip_tls_verify" json:"skip_tls_verify"`
-	Test           bool                `yaml:"test" json:"test"`
+	// CNVDCookie 是 CNVD 数据源使用的用户浏览器 Cookie 串（形如
+	// "SESSION=xxx; __jsluid_s=yyy"）。加速乐挑战由程序自动求解，
+	// 该 Cookie 仅作为登录态/会话基座；失效时程序会推送钉钉提醒更换。
+	CNVDCookie    string `yaml:"cnvd_cookie" json:"cnvd_cookie"`
+	SkipTLSVerify bool   `yaml:"skip_tls_verify" json:"skip_tls_verify"`
+	Test          bool   `yaml:"test" json:"test"`
 
 	NoFilter       bool          `yaml:"-" json:"-"`
 	Version        string        `yaml:"-" json:"-"`

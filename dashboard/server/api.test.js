@@ -118,6 +118,20 @@ test('API 集成：认证 / 限速 / 会话 / schema', async (t) => {
   const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer())
   assert.equal(xlsxBuf.subarray(0, 2).toString(), 'PK')
 
+  // 入库时间范围导出：一条近期 + 一条老记录，按 from/to 过滤
+  db.prepare(`INSERT INTO vuln_informations (title, severity, cve, key, create_time)
+              VALUES ('老漏洞', '低危', 'CVE-2025-0001', 'CVE-2025-0001_NVD', '2026-01-05 10:00:00+08:00')`).run()
+  db.prepare(`UPDATE vuln_informations SET create_time = '2026-12-05 10:00:00+08:00'
+              WHERE cve = 'CVE-2026-0001'`).run()
+  const rangedText = await fetch(base + '/vulns/export?from=2026-12-01&to=2026-12-31',
+    { headers: { Cookie: cookie } }).then((r) => r.text())
+  assert.ok(rangedText.includes('CVE-2026-0001'))
+  assert.ok(!rangedText.includes('CVE-2025-0001'))
+  const oldRange = await fetch(base + '/vulns/export?from=2026-01-01&to=2026-01-31',
+    { headers: { Cookie: cookie } }).then((r) => r.text())
+  assert.ok(oldRange.includes('CVE-2025-0001'))
+  assert.ok(!oldRange.includes('CVE-2026-0001'))
+
   const attempts = await call('/security/login-attempts', { cookie })
   assert.equal(attempts.status, 200)
   const badBucket = attempts.json.data.items.find((a) => a.username === 'baduser')

@@ -121,6 +121,7 @@ export default function Settings({ user }) {
         white_keywords: textToArray(form.white_text),
         black_keywords: textToArray(form.black_text),
         proxy: form.proxy,
+        cnvd_cookie: form.cnvd_cookie ?? '',
       }
       for (const f of BOOLEAN_FIELDS) payload[f.key] = !!form[f.key]
       await api.patch('/settings', payload)
@@ -313,6 +314,18 @@ export default function Settings({ user }) {
                 </Field>
                 <Field label="上游代理" hint="留空表示直连，支持 socks5:// 或 http(s)://">
                   <TextInput value={form.proxy} onChange={(v) => set('proxy', v)} disabled={!isAdmin} />
+                </Field>
+                <Field
+                  label="CNVD Cookie"
+                  hint="启用 cnvd 数据源必填。浏览器登录 CNVD 后 F12 → Network → 任意请求复制 Cookie 请求头；掩码表示保持原值，失效时采集器会推送钉钉提醒更换"
+                >
+                  <TextInput
+                    type="password"
+                    value={form.cnvd_cookie ?? ''}
+                    onChange={(v) => set('cnvd_cookie', v)}
+                    disabled={!isAdmin}
+                    placeholder="SESSION=xxx; __jsluid_s=yyy"
+                  />
                 </Field>
               </Panel>
 

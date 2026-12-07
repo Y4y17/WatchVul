@@ -11,6 +11,9 @@ white_keywords: [ ]
 black_keywords: [ ]
 skip_tls_verify: false
 proxy: ""
+# CNVD 数据源 Cookie（启用 cnvd 源时必填）：浏览器登录 CNVD 后 F12 ->
+# Network -> 任意请求，复制 Cookie 请求头整串；失效时自动推送钉钉提醒更换
+cnvd_cookie: ""
 
 pusher:
   # 钉钉

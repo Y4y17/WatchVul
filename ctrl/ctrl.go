@@ -36,8 +36,10 @@ func init() {
 
 const (
 	// InitPageLimit must >= UpdatePageLimit !
-	InitPageLimit   = 3
-	UpdatePageLimit = 1
+	InitPageLimit = 3
+	// UpdatePageLimit 采集器每轮最多拉取的页数。NVD 全量采集（含低危/未评级）后
+	// 7 天窗口内 CVE 总量可超过 2000 条（单页上限），放宽到 3 页（6000 条）避免漏采。
+	UpdatePageLimit = 3
 )
 
 type appRuntime struct {
@@ -110,7 +112,7 @@ func (w *WatchVulnApp) ReloadConfig(ctx context.Context, next *WatchVulnAppConfi
 	if err != nil {
 		return err
 	}
-	grabbers, err := newGrabbers(next.Sources)
+	grabbers, err := newGrabbers(next.Sources, next.CNVDCookie, w.pushCNVDAlert)
 	if err != nil {
 		return err
 	}
@@ -136,7 +138,7 @@ func (w *WatchVulnApp) ReloadConfig(ctx context.Context, next *WatchVulnAppConfi
 	return nil
 }
 
-func newGrabbers(sources []string) ([]grab.Grabber, error) {
+func newGrabbers(sources []string, cnvdCookie string, onCNVDCookieInvalid func(string)) ([]grab.Grabber, error) {
 	var grabs []grab.Grabber
 	for _, part := range sources {
 		part = strings.ToLower(strings.TrimSpace(part))
@@ -161,6 +163,8 @@ func newGrabbers(sources []string) ([]grab.Grabber, error) {
 			grabs = append(grabs, grab.NewVenustechCrawler())
 		case "nvd":
 			grabs = append(grabs, grab.NewNVDCrawler())
+		case "cnvd":
+			grabs = append(grabs, grab.NewCNVDCrawler(cnvdCookie, onCNVDCookieInvalid))
 		default:
 			return nil, fmt.Errorf("invalid grab source %s", part)
 		}
@@ -194,7 +198,14 @@ func NewApp(config *WatchVulnAppConfig) (*WatchVulnApp, error) {
 		return nil, errors.Wrap(err, "failed creating schema resources")
 	}
 
-	grabs, err := newGrabbers(config.Sources)
+	// CNVD Cookie 失效提醒回调：回调闭包引用 app 自身，先声明后赋值。
+	var appRef *WatchVulnApp
+	onCNVDCookieInvalid := func(reason string) {
+		if appRef != nil {
+			appRef.pushCNVDAlert(reason)
+		}
+	}
+	grabs, err := newGrabbers(config.Sources, config.CNVDCookie, onCNVDCookieInvalid)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +217,7 @@ func NewApp(config *WatchVulnAppConfig) (*WatchVulnApp, error) {
 		Transport: tr,
 	})
 
-	return &WatchVulnApp{
+	app := &WatchVulnApp{
 		runtime: appRuntime{
 			config:     config,
 			textPusher: textPusher,
@@ -219,7 +230,21 @@ func NewApp(config *WatchVulnAppConfig) (*WatchVulnApp, error) {
 		githubClient: githubClient,
 		bridge:       bridge,
 		bridgeState:  "idle",
-	}, nil
+	}
+	appRef = app
+	return app, nil
+}
+
+// pushCNVDAlert 在 CNVD Cookie 失效时通过所有文本推送渠道（钉钉等）发出提醒。
+func (w *WatchVulnApp) pushCNVDAlert(reason string) {
+	msg := fmt.Sprintf("⚠️ CNVD 数据源 Cookie 已失效（%s）\n\n请登录 Web 控制台 → 系统设置 → 运行参数，更新「CNVD Cookie」后保存，采集器会自动热加载。\n\n获取方式：浏览器登录 CNVD 后，F12 打开开发者工具 → Network → 任意请求 → 复制 Cookie 请求头内容。", reason)
+	go func() {
+		if err := w.text().PushText(msg); err != nil {
+			w.log.Errorf("push CNVD cookie alert failed: %v", err)
+		} else {
+			w.log.Warnf("CNVD cookie alert pushed: %s", reason)
+		}
+	}()
 }
 
 func (w *WatchVulnApp) setBridgeState(state, errText string) {

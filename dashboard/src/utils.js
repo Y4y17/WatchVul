@@ -18,6 +18,7 @@ export function sevCode(severity) {
     case '高危': return 'HIGH'
     case '中危': return 'MED'
     case '低危': return 'LOW'
+    case '未评级': return 'N/A'
     default: return '—'
   }
 }

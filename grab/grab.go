@@ -13,6 +13,9 @@ const (
 	Medium   SeverityLevel = "中危"
 	High     SeverityLevel = "高危"
 	Critical SeverityLevel = "严重"
+	// Unknown 表示漏洞没有任何 CVSS 评分（NVD 等源未评级）。
+	// 仅入库展示，不满足任何推送条件。
+	Unknown SeverityLevel = "未评级"
 )
 
 const (

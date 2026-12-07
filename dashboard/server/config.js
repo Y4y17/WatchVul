@@ -93,7 +93,12 @@ function getScalar(text, key) {
 
 function setScalar(text, key, value) {
   const re = new RegExp(`^(\\s*${key}:\\s*)(.*)$`, 'm')
-  if (!re.test(text)) return text
+  if (!re.test(text)) {
+    // 新键：插在 proxy: 行后保持顶层缩进；没有 proxy: 则追加到文件末尾。
+    const anchor = /^(\s*proxy:\s*.*)$/m
+    if (anchor.test(text)) return text.replace(anchor, `$1\n${key}: ${quote(value)}`)
+    return `${text.replace(/\s*$/, '')}\n${key}: ${quote(value)}\n`
+  }
   return text.replace(re, (_, prefix) => `${prefix}${quote(value)}`)
 }
 
@@ -354,6 +359,8 @@ export function getConfig({ reveal = false } = {}) {
     ai_filter: getAIFilter({ reveal }),
     skip_tls_verify: getBool(text, 'skip_tls_verify'),
     proxy: getScalar(text, 'proxy'),
+    // CNVD Cookie：默认掩码返回，reveal 时原样返回
+    cnvd_cookie: reveal ? getScalar(text, 'cnvd_cookie') : mask(getScalar(text, 'cnvd_cookie')),
     pushers,
     // 兼容旧版单渠道字段
     pusher: pushers[0] || { type: 'dingding', access_token: '', sign_secret: '' },
@@ -365,7 +372,7 @@ const BOOL_KEYS = [
   'no_sleep', 'diff_mode', 'skip_tls_verify',
 ]
 const ARRAY_KEYS = ['sources', 'white_keywords', 'black_keywords']
-const SCALAR_KEYS = ['interval', 'proxy']
+const SCALAR_KEYS = ['interval', 'proxy', 'cnvd_cookie']
 const NUMBER_KEYS = ['cve_cvss_min']
 
 // 修复历史版本把布尔写成带引号字符串的问题（"false" / "true" -> false / true）。
@@ -381,23 +388,28 @@ function normalizeBoolLiterals(text) {
 }
 
 export function updateConfig(patch) {
+  const body = { ...(patch || {}) }
+  // 掩码值表示用户未修改，保持原值不变
+  if (typeof body.cnvd_cookie === 'string' && body.cnvd_cookie.includes('****')) {
+    delete body.cnvd_cookie
+  }
   let text = normalizeBoolLiterals(read())
   for (const key of BOOL_KEYS) {
-    if (typeof patch[key] === 'boolean') text = setBool(text, key, patch[key])
+    if (typeof body[key] === 'boolean') text = setBool(text, key, body[key])
   }
   for (const key of ARRAY_KEYS) {
-    if (Array.isArray(patch[key])) text = setArray(text, key, patch[key])
+    if (Array.isArray(body[key])) text = setArray(text, key, body[key])
   }
   for (const key of SCALAR_KEYS) {
-    if (typeof patch[key] === 'string') text = setScalar(text, key, patch[key])
+    if (typeof body[key] === 'string') text = setScalar(text, key, body[key])
   }
   for (const key of NUMBER_KEYS) {
-    if (patch[key] !== undefined && patch[key] !== null && patch[key] !== '') {
-      text = setNumber(text, key, patch[key])
+    if (body[key] !== undefined && body[key] !== null && body[key] !== '') {
+      text = setNumber(text, key, body[key])
     }
   }
   write(text)
-  if (patch.ai_filter && typeof patch.ai_filter === 'object') setAIFilter(patch.ai_filter)
+  if (body.ai_filter && typeof body.ai_filter === 'object') setAIFilter(body.ai_filter)
   return getConfig()
 }
 

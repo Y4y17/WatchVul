@@ -20,7 +20,7 @@ export default function Sources({ user }) {
     setBusy(true)
     try {
       await api.patch(`/sources/${s.id}`, { enabled: !s.enabled })
-      setToast(`${s.label} 已${s.enabled ? '停用' : '启用'}（重启采集器后生效）`)
+      setToast(`${s.label} 已${s.enabled ? '停用' : '启用'}，配置已热加载，下一次巡检生效`)
       reload()
     } catch (e) {
       setToast(`操作失败：${e.message}`)
@@ -56,7 +56,7 @@ export default function Sources({ user }) {
         }
       />
       {error && <p className="form-error" role="alert">加载失败：{error}</p>}
-      <p className="notice-line mono">⚠ 数据源配置的变更需要重启 watchvuln.exe 才能在下一次巡检中生效。</p>
+      <p className="notice-line mono">✓ 配置变更自动热加载（约 2 秒内生效），无需重启采集器；实际采集在下一个巡检周期执行。</p>
 
       <div className="filter-toolbar compact">
         <SearchBox value={q} onChange={setQ} placeholder="搜索数据源名称" className="toolbar-search" />

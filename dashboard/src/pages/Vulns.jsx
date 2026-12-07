@@ -10,6 +10,30 @@ import { shortTime, truncate, pad } from '../utils.js'
 const PAGE_SIZE = 20
 const SEVERITIES = ['严重', '高危', '中危', '低危']
 const SOURCES = ['NVD', '启明星辰', 'CISA KEV', '长亭', '微步', '阿里云AVD', '奇安信', 'Seebug', 'Struts2', '其它']
+
+// 入库时间范围预设（含自定义起止）；导出与列表共用
+const RANGE_PRESETS = [
+  { value: 'all', label: '全部时间' },
+  { value: '7d', label: '近一周' },
+  { value: '30d', label: '近一个月' },
+  { value: '365d', label: '近一年' },
+  { value: 'custom', label: '自定义区间' },
+]
+const RANGE_DAYS = { '7d': 7, '30d': 30, '365d': 365 }
+
+function localDateStr(d) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+// presetDate('7d', 'from') => 一周前日期；'to' => 今天；'all' => 空
+function presetDate(preset, edge) {
+  const days = RANGE_DAYS[preset]
+  if (!days) return ''
+  const d = new Date()
+  if (edge === 'from') d.setDate(d.getDate() - days + 1)
+  return localDateStr(d)
+}
 const STATUS_OPTIONS = [
   { value: 'pending', label: '待处理' },
   { value: 'processing', label: '处理中' },
@@ -182,6 +206,9 @@ export default function Vulns({ user }) {
   const [priority, setPriority] = useState('')
   const [assignee, setAssignee] = useState('')
   const [sort, setSort] = useState('newest')
+  const [rangePreset, setRangePreset] = useState('all')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [page, setPage] = useState(1)
   const [expanded, setExpanded] = useState(null)
   const [selected, setSelected] = useState(() => new Set())
@@ -194,11 +221,16 @@ export default function Vulns({ user }) {
   const [exporting, setExporting] = useState(false)
   const [toast, setToast] = useState('')
 
-  useEffect(() => { setPage(1); setSelected(new Set()) }, [q, severity, source, pushed, status, priority, assignee, sort])
+  useEffect(() => { setPage(1); setSelected(new Set()) }, [q, severity, source, pushed, status, priority, assignee, sort, rangePreset, fromDate, toDate])
+
+  // 入库时间范围：预设（近一周/近一月/近一年）或自定义起止，作用于列表查询与导出
+  const rangeFrom = rangePreset === 'custom' ? fromDate : presetDate(rangePreset, 'from')
+  const rangeTo = rangePreset === 'custom' ? toDate : presetDate(rangePreset, 'to')
+  const rangeParams = { from: rangeFrom || '', to: rangeTo || '' }
 
   const { data, error, loading, reload } = useQuery(
-    () => api.get(`/vulns${qs({ q, severity, source, pushed, status, priority, assignee, sort, page, pageSize: PAGE_SIZE })}`),
-    [q, severity, source, pushed, status, priority, assignee, sort, page]
+    () => api.get(`/vulns${qs({ q, severity, source, pushed, status, priority, assignee, sort, ...rangeParams, page, pageSize: PAGE_SIZE })}`),
+    [q, severity, source, pushed, status, priority, assignee, sort, rangeFrom, rangeTo, page]
   )
 
   const openEdit = (v) => {
@@ -247,7 +279,7 @@ export default function Vulns({ user }) {
   const exportCsv = async () => {
     setExporting(true)
     try {
-      const name = await download(`/vulns/export${qs({ q, severity, source, pushed, status, priority, assignee, sort })}`)
+      const name = await download(`/vulns/export${qs({ q, severity, source, pushed, status, priority, assignee, sort, ...rangeParams })}`)
       setToast(`已导出：${name}`)
     } catch (e) {
       setToast(`导出失败：${e.message}`)
@@ -259,7 +291,7 @@ export default function Vulns({ user }) {
   const exportXlsx = async () => {
     setExporting(true)
     try {
-      const name = await download(`/vulns/export-xlsx${qs({ q, severity, source, pushed, status, priority, assignee, sort })}`)
+      const name = await download(`/vulns/export-xlsx${qs({ q, severity, source, pushed, status, priority, assignee, sort, ...rangeParams })}`)
       setToast(`已导出：${name}`)
     } catch (e) {
       setToast(`导出失败：${e.message}`)
@@ -296,6 +328,16 @@ export default function Vulns({ user }) {
           <SelectBox value={status} onChange={setStatus} options={STATUS_OPTIONS} placeholder="全部处置状态" />
           <SelectBox value={priority} onChange={setPriority} options={PRIORITY_OPTIONS} placeholder="全部优先级" />
           <SelectBox value={pushed} onChange={setPushed} options={[{ value: '1', label: '已推送' }, { value: '0', label: '未推送' }]} placeholder="推送状态" />
+          <SelectBox value={rangePreset} onChange={setRangePreset} options={RANGE_PRESETS} placeholder="时间范围" />
+          {rangePreset === 'custom' && (
+            <>
+              <input type="date" className="form-input toolbar-input" value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)} aria-label="开始日期（按入库时间）" />
+              <span className="mono" style={{ opacity: 0.6 }}>–</span>
+              <input type="date" className="form-input toolbar-input" value={toDate}
+                onChange={(e) => setToDate(e.target.value)} aria-label="结束日期（按入库时间）" />
+            </>
+          )}
           <input className="form-input toolbar-input" value={assignee} onChange={(e) => setAssignee(e.target.value)} placeholder="负责人" aria-label="搜索负责人" />
         </div>
         <div className="filter-summary mono">

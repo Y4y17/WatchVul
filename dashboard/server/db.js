@@ -338,6 +338,7 @@ export function cleanTime(v) {
 
 export function sourceOf(key, from) {
   if (!key) return 'unknown'
+  if (key.startsWith('CNVD-')) return 'CNVD'
   if (key.endsWith('_NVD')) return 'NVD'
   if (key.endsWith('_venustech')) return '启明星辰'
   if (key.endsWith('_kev')) return 'CISA KEV'
@@ -419,7 +420,7 @@ export function pruneAuditLogs(keepDays) {
 const SOURCE_LABELS = {
   avd: '阿里云 AVD', chaitin: '长亭漏洞库', nox: '微步 Nox', oscs: 'OSCS 开源安全',
   threatbook: '微步威胁情报', seebug: 'Seebug', struts2: 'Struts2', kev: 'CISA KEV',
-  venustech: '启明星辰', nvd: 'NVD / CVE',
+  venustech: '启明星辰', nvd: 'NVD / CVE', cnvd: 'CNVD 国家漏洞库',
 }
 
 function parseConfigSources() {
@@ -448,15 +449,21 @@ function initSystem() {
       .run('session_secret', crypto.randomBytes(32).toString('hex'), now())
   }
 
-  const srcCount = db.prepare('SELECT count(*) n FROM web_sources').get().n
-  if (srcCount === 0) {
-    const names = parseConfigSources()
-    const insert = db.prepare(`INSERT INTO web_sources (name, label, enabled, created_at, updated_at)
-                               VALUES (?, ?, 1, ?, ?)`)
-    for (const name of names) {
-      insert.run(name, SOURCE_LABELS[name] || name, now(), now())
+  // 数据源卡片：首次初始化从 config.yaml 播种；此后每次启动补种缺失的已知源
+  // （enabled=0 表示未启用，用户可在页面上打开开关，开关会写回 config.yaml）
+  const existing = new Set(db.prepare('SELECT name FROM web_sources').all().map((r) => r.name))
+  const insertMissing = db.prepare(`INSERT OR IGNORE INTO web_sources (name, label, enabled, created_at, updated_at)
+                                   VALUES (?, ?, ?, ?, ?)`)
+  const configSources = new Set(parseConfigSources())
+  for (const name of Object.keys(SOURCE_LABELS)) {
+    if (existing.has(name)) continue
+    const enabled = configSources.has(name) ? 1 : 0
+    insertMissing.run(name, SOURCE_LABELS[name], enabled, now(), now())
+  }
+  for (const name of configSources) {
+    if (!existing.has(name)) {
+      insertMissing.run(name, SOURCE_LABELS[name] || name, 1, now(), now())
     }
-    if (names.length) console.log(`[init] 已从 config.yaml 导入 ${names.length} 个数据源`)
   }
 }
 

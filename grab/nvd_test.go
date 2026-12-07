@@ -25,11 +25,13 @@ func TestNVD(t *testing.T) {
 		assert.NotEmpty(v.CVE)
 		assert.NotEmpty(v.Title)
 		assert.NotEmpty(v.Disclosure)
-		// severity should be medium or higher because NVD query filters >= medium
-		assert.True(v.Severity == Medium || v.Severity == High || v.Severity == Critical,
+		// collection is complete now: every severity level may appear,
+		// including low and unrated ones
+		assert.Contains([]SeverityLevel{Low, Medium, High, Critical, Unknown}, v.Severity,
 			"unexpected severity level %s", v.Severity)
-		assert.True(grab.IsValuable(v))
+		// pushing still requires medium or higher
+		assert.Equal(grab.IsValuable(v), v.Severity == Medium || v.Severity == High || v.Severity == Critical)
 	}
-	// there are usually more than zero medium+ CVEs in a week
+	// there are usually plenty of CVEs in a week
 	assert.NotZero(count)
 }
