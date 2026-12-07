@@ -1,0 +1,63 @@
+.idea/
+.DS_Store
+
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+release/
+
+# Test binary, built with `go test -c`
+*.test
+_test
+_testmain.go
+
+# Output of the go coverage tool, specifically when used with LiteIDE
+*.out
+
+# Dependency directories (remove the comment below to include it)
+vendor/
+
+*.env
+config.yml
+
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+data/
+*backup/
+watchvuln
+
+# ===== 以下为本仓库私有产物，切勿提交 =====
+
+# 真实配置：含钉钉 Token / AI API Key，绝对不能推到 GitHub！
+config.yaml
+
+# 运行日志与调试产物
+*.log
+error.txt
+logs/
+
+# AI 生成的报告与追踪产物
+ai_docs/
+ai_docs_*/
+
+# 离线部署包与打包临时目录
+*.tar.gz
+.pack-tmp/
+
+# 本地测试快照
+_bootstrap_test.*
+
+# WorkBuddy 工作区数据
+.workbuddy/
+
+# Node
+node_modules/
+dashboard/dist/
+# GitHub Actions（上游专用，暂不启用；需要 CI 时可删除此行并自行添加 workflow）
+.github/workflows/

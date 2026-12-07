@@ -1,0 +1,108 @@
+db_conn: sqlite3://vuln_v3.sqlite3
+sources: [ "avd", "chaitin", "nox", "oscs", "threatbook", "seebug", "struts2", "kev", "venustech", "nvd" ]
+interval: 30m
+enable_cve_filter: true
+# 带 CVE 编号的漏洞最低推送评分（CVSS >= 7 才推送）；未评分的漏洞不受此限制
+cve_cvss_min: 7.0
+no_github_search: false
+no_start_message: false
+diff_mode: false
+white_keywords: [ ]
+black_keywords: [ ]
+skip_tls_verify: false
+proxy: ""
+
+pusher:
+  # 钉钉
+  - type: dingding
+    access_token: ""
+    sign_secret: ""
+
+  # 飞书(含私有化)
+  - type: lark
+    access_token: ""
+    sign_secret: ""
+
+  # 企业微信
+  - type: wechatwork
+    key: ""
+
+  # 蓝信
+  - type: lanxin
+    domain: ""
+    access_token: ""
+    sign_secret: ""
+
+  # Bark 推送
+  - type: bark
+    url: ""
+
+  # Server 酱
+  - type: serverchan
+    key: ""
+
+  # PushPlus
+  - type: pushplus
+    token: ""
+
+  # WPUSH
+  - type: wpush
+    apikey: ""
+    channel: ""      # 可选，默认 wechat
+    topic_code: ""   # 可选，主题消息编码
+
+  # Telegram bot
+  - type: telegram
+    bot_token: ""
+    chat_ids: ""
+
+  # Slack webhook
+  - type: slack
+    webhook_url: "" # https://hooks.slack.com/services/<你的TeamID>/<你的ChannelID>/<你的Token>
+    channel: "#security-alerts"  # 可选：指定频道
+
+  - type: webhook
+    url: ""
+
+# ============================================================
+# AI 相关漏洞筛选（对接内网大模型，OpenAI 兼容 /v1/chat/completions）
+# 流程：本地词典粗筛（零成本）→ 大模型语义精判 → AI 相关则生成深度情报文档
+# 判定结果只控制文档生成，不拦截普通漏洞推送
+# 文档文件名：产品名-漏洞名-漏洞编号.md
+# ============================================================
+ai_filter:
+  # 总开关：关闭后完全走原有推送逻辑，不调用大模型
+  enabled: false
+  # 内网大模型地址，例如 http://10.0.0.5:8000/v1
+  base_url: ""
+  # 模型名，例如 qwen2.5:14b / deepseek-v3 / gpt-4o-mini
+  model: "qwen2.5:14b"
+  # API Key，内网模型无需鉴权可留空
+  api_key: ""
+  # 单次调用超时（秒）；文档生成实际用 3 倍且至少 90 秒
+  timeout_sec: 30
+  # 判定为 AI 相关的最低置信度（0-1）
+  min_confidence: 0.6
+  # false=仅粗筛命中的候选送模型；true=所有漏洞都送（调用量大，慎用）
+  full_scan: false
+  # 能配置/接入 AI 的产品也算相关（建议保持 true）
+  include_plugin: true
+  # 是否生成 Markdown 深度情报文档（六字段 + 技术深度分析 + POC）
+  generate_doc: true
+  # 文档输出目录（相对运行目录）
+  doc_dir: "ai_docs"
+  # 本地粗筛词典，留空 [] 使用内置词典
+  keywords: [  ]
+  # 生成文档前抓取参考链接正文供深度分析；失败静默降级
+  fetch_refs: true
+  # 单个参考链接抓取超时（秒）
+  ref_timeout_sec: 8
+  # 单条漏洞最多抓取几个参考链接
+  max_refs: 4
+  # ===== 模型抖动容错（手动运行 run-ai.sh 时生效）=====
+  # 批量生成前探测模型是否就绪的最长等待（秒），覆盖服务端重启/模型重载窗口
+  ready_wait_sec: 90
+  # 遇到 404（路由未就绪）时的最大尝试次数，退避约 2/5/10/15/20 秒
+  retry_404_attempts: 6
+  # 降级文档补偿轮开始前的等待（秒）
+  compensate_delay_sec: 15

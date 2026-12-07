@@ -1,0 +1,130 @@
+/* ============================================================
+   设计令牌 —— 极致极简 / 暗色暖调近黑 + 浅色暖调纸张
+   所有颜色、字阶、间距、圆角、阴影、动效在此统一定义
+   ============================================================ */
+:root {
+  color-scheme: dark;
+
+  /* --- 语义色：深色（默认） --- */
+  --color-bg: #0b0a09;
+  --color-surface: #12100e;
+  --color-surface-2: #191613;
+  --color-panel: rgba(18, 16, 14, 0.62);
+  --color-glass: rgba(18, 16, 14, 0.86);
+  --color-glass-2: rgba(12, 11, 10, 0.78);
+  --color-overlay: rgba(11, 10, 9, 0.88);
+  --color-backdrop: rgba(0, 0, 0, 0.68);
+  --color-text: #efe9df;
+  --color-muted: #8c8479;
+  --color-faint: #605950;
+  --color-accent: #ff5c35;
+  --color-accent-soft: rgba(255, 92, 53, 0.12);
+  --color-accent-border: rgba(255, 92, 53, 0.4);
+  --color-accent-border-soft: rgba(255, 92, 53, 0.25);
+  --color-border: rgba(239, 233, 223, 0.11);
+  --color-border-strong: rgba(239, 233, 223, 0.22);
+  --color-success: #7ac09a;
+  --color-success-soft: rgba(122, 192, 154, 0.08);
+  --color-success-border: rgba(122, 192, 154, 0.35);
+  --color-warn-soft: rgba(232, 149, 75, 0.06);
+  --color-warn-border: rgba(232, 149, 75, 0.3);
+  --color-glow-1: rgba(255, 92, 53, 0.1);
+  --color-glow-2: rgba(255, 149, 75, 0.05);
+
+  /* --- 等级语义色（降饱和，避免喧宾夺主） --- */
+  --sev-critical: #ff5c35;
+  --sev-high: #e8954b;
+  --sev-medium: #b9a25a;
+  --sev-low: #6b7f72;
+  --sev-medium-border: rgba(185, 162, 90, 0.4);
+  --sev-low-border: rgba(107, 127, 114, 0.4);
+
+  /* --- 字体家族 --- */
+  --font-display: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-body: 'Noto Sans SC', 'IBM Plex Mono', sans-serif;
+
+  /* --- 字阶：整体下调一档，信息密度更高 --- */
+  --text-xs: 0.6875rem;   /* 11px */
+  --text-sm: 0.8125rem;   /* 13px */
+  --text-base: 0.875rem;  /* 14px */
+  --text-lg: 1.0625rem;   /* 17px */
+  --text-xl: 1.25rem;     /* 20px */
+  --text-2xl: 1.5rem;     /* 24px */
+  --text-3xl: 1.875rem;   /* 30px */
+  --text-hero: clamp(3.25rem, 8vw, 7.5rem);
+
+  --tracking-tight: -0.03em;
+  --tracking-wide: 0.12em;
+  --leading-body: 1.6;
+  --leading-display: 0.98;
+
+  /* --- 间距梯度 --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 14px;
+  --space-4: 20px;
+  --space-5: 32px;
+  --space-6: 48px;
+  --space-7: 72px;
+
+  /* --- 圆角（极简，克制） --- */
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* --- 布局尺寸 --- */
+  --sidebar-width: 212px;
+  --topbar-height: 60px;
+
+  /* --- 阴影（三级，带环境色） --- */
+  --shadow-1: 0 1px 4px rgba(0, 0, 0, 0.28);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.48);
+
+  /* --- 动效 --- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 140ms;
+  --dur-base: 260ms;
+  --dur-slow: 520ms;
+}
+
+/* --- 语义色：浅色（暖调纸张，不做简单反色） --- */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --color-bg: #f6f4f0;
+  --color-surface: #ffffff;
+  --color-surface-2: #efebe4;
+  --color-panel: rgba(255, 255, 255, 0.78);
+  --color-glass: rgba(255, 255, 255, 0.9);
+  --color-glass-2: rgba(246, 244, 240, 0.84);
+  --color-overlay: rgba(255, 255, 255, 0.92);
+  --color-backdrop: rgba(28, 24, 20, 0.32);
+  --color-text: #211d19;
+  --color-muted: #6f665c;
+  --color-faint: #9a9188;
+  --color-accent: #d9441f;
+  --color-accent-soft: rgba(217, 68, 31, 0.1);
+  --color-accent-border: rgba(217, 68, 31, 0.36);
+  --color-accent-border-soft: rgba(217, 68, 31, 0.2);
+  --color-border: rgba(33, 29, 25, 0.12);
+  --color-border-strong: rgba(33, 29, 25, 0.22);
+  --color-success: #2f8f62;
+  --color-success-soft: rgba(47, 143, 98, 0.08);
+  --color-success-border: rgba(47, 143, 98, 0.28);
+  --color-warn-soft: rgba(185, 107, 34, 0.07);
+  --color-warn-border: rgba(185, 107, 34, 0.26);
+  --color-glow-1: rgba(217, 68, 31, 0.07);
+  --color-glow-2: rgba(185, 107, 34, 0.05);
+
+  --sev-critical: #d9441f;
+  --sev-high: #b96b22;
+  --sev-medium: #8a742b;
+  --sev-low: #3f7357;
+  --sev-medium-border: rgba(138, 116, 43, 0.35);
+  --sev-low-border: rgba(63, 115, 87, 0.35);
+
+  --shadow-1: 0 1px 3px rgba(45, 36, 28, 0.07);
+  --shadow-2: 0 8px 24px rgba(45, 36, 28, 0.1);
+  --shadow-3: 0 24px 64px rgba(45, 36, 28, 0.16);
+}

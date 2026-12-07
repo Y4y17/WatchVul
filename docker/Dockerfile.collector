@@ -1,0 +1,19 @@
+# Go 采集器：编译一次，运行时只保留二进制与 CA 证书。
+FROM golang:1.25-bookworm AS builder
+ENV GOPROXY=https://goproxy.cn,direct
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/watchvuln .
+
+FROM debian:bookworm-slim
+# 直接从 builder 复制 CA 证书与时区数据，避免运行时 apt-get 依赖外网/DNS。
+# builder 基于 golang:1.25-bookworm（完整镜像），已内置 ca-certificates 与 tzdata。
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=builder /out/watchvuln /usr/local/bin/watchvuln
+WORKDIR /data
+ENV TZ=Asia/Shanghai
+ENTRYPOINT ["/usr/local/bin/watchvuln"]
+CMD ["--config", "/data/config.yaml"]
