@@ -425,6 +425,34 @@ func (w *WatchVulnApp) Run(ctx context.Context) error {
 	}
 }
 
+// flattenCollectErrors 把 multierror 的多行详情压成单行。
+// 日志桥按换行拆条，多行错误的后续行会丢掉 WARN 级别、看起来像警告被截断。
+func flattenCollectErrors(err error) string {
+	if err == nil {
+		return ""
+	}
+	var merr *multierror.Error
+	if errors.As(err, &merr) && len(merr.Errors) > 0 {
+		parts := make([]string, 0, len(merr.Errors))
+		for _, e := range merr.Errors {
+			if e == nil {
+				continue
+			}
+			parts = append(parts, strings.Join(strings.Fields(strings.ReplaceAll(e.Error(), "\n", " ")), " "))
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " | ")
+		}
+	}
+	return strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "\n", " ")), " ")
+}
+
+// skipPushByAIRelation 判断是否因「仅推送 AI 相关漏洞」而跳过推送。
+// AI 总开关关闭时没有判定结果，不启用该门槛。
+func skipPushByAIRelation(cfg AIFilterConfig, judgment AIJudgment) bool {
+	return cfg.Enabled && cfg.PushOnlyRelated != nil && *cfg.PushOnlyRelated && !judgment.Related
+}
+
 // skipCVEByCVSS 判断带 CVE 编号的漏洞是否因评分低于阈值而不推送。
 // 未评分（CvssScore == 0）的漏洞保持原有行为，避免误伤不提供评分的数据源。
 func skipCVEByCVSS(v *grab.VulnInfo, min float64) bool {
@@ -462,7 +490,7 @@ func (w *WatchVulnApp) collectAndPush(ctx context.Context, trigger string, comma
 	vulns, err := w.collectUpdate(ctx)
 	if err != nil {
 		runErr = err
-		w.log.Errorf("failed to get updates, %s", err)
+		w.log.Errorf("failed to get updates, %s", flattenCollectErrors(err))
 	}
 	stats.Found = len(vulns)
 	w.log.Infof("found %d new vulns in this ticking", len(vulns))
@@ -589,6 +617,18 @@ func (w *WatchVulnApp) collectAndPush(ctx context.Context, trigger string, comma
 					continue
 				}
 				stats.AIGenerated++
+			}
+
+			// AI 相关性推送门槛：非 AI 相关漏洞照常入库并生成报告（待审核），但不推送。
+			// ai_filter 总开关关闭时没有判定结果，保持原有全量推送行为。
+			if skipPushByAIRelation(aiCfg, judgment) {
+				stats.SkippedNonAI++
+				if aiResult != nil {
+					w.bridge.SaveAIDoc(v.UniqueKey, v.Title, string(v.Severity), v.CVE,
+						judgment, aiResult.Doc, aiResult.Markdown, aiResult.DocPath, aiCfg.Model, "")
+				}
+				w.log.Infof("skipped push %s as AI not related (%s); report kept for review", v, judgment.Reason)
+				continue
 			}
 
 			// find cve pr in nuclei repo
@@ -778,7 +818,7 @@ func (w *WatchVulnApp) collectUpdate(ctx context.Context) ([]*grab.VulnInfo, err
 		if failed >= len(grabbers) {
 			return newVulns, sourceErrs.ErrorOrNil()
 		}
-		w.log.Warnf("部分数据源采集失败（不影响其它源）: %s", sourceErrs.ErrorOrNil())
+		w.log.Warnf("部分数据源采集失败（不影响其它源，%d 个）: %s", failed, flattenCollectErrors(sourceErrs.ErrorOrNil()))
 	}
 	return newVulns, nil
 }

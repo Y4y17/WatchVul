@@ -31,6 +31,24 @@ const RELATED_OPTIONS = [
   { value: '0', label: '非 AI 相关' },
 ]
 
+// 报告生成时间范围（与漏洞管理页一致）
+const RANGE_PRESETS = [
+  { value: 'all', label: '全部时间' },
+  { value: '7d', label: '近一周' },
+  { value: '30d', label: '近一个月' },
+  { value: '365d', label: '近一年' },
+  { value: 'custom', label: '自定义区间' },
+]
+const RANGE_DAYS = { '7d': 7, '30d': 30, '365d': 365 }
+function presetDate(preset, edge) {
+  const days = RANGE_DAYS[preset]
+  if (!days) return ''
+  const d = new Date()
+  if (edge === 'from') d.setDate(d.getDate() - days + 1)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 const DOC_FIELDS = [
   ['name', '漏洞名称'],
   ['product', '产品信息'],
@@ -206,7 +224,7 @@ function Detail({ item, onClose, onUpdated, onToast }) {
           </dl>
         </div>
         <div className="modal-foot review-foot">
-          <Button onClick={() => download(`/ai/docs/${item.id}/download`, `${item.cve || 'ai-doc'}.md`)}>↓ 下载 Markdown</Button>
+          <Button onClick={() => download(`/ai/docs/${item.id}/download`, `${item.product || 'ai-doc'}.zip`)}>↓ 下载报告包</Button>
           <div className="review-actions">
             {tab === 'edit' && !locked && (
               <Button onClick={save} disabled={busy}>保存修改</Button>
@@ -228,6 +246,10 @@ export default function AIIntel({ user }) {
   const [source, setSource] = useState('')
   const [relatedFilter, setRelatedFilter] = useState('')
   const [reviewStatus, setReviewStatus] = useState('')
+  const [rangePreset, setRangePreset] = useState('all')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [exporting, setExporting] = useState(false)
   const [page, setPage] = useState(1)
   const [detail, setDetail] = useState(null)
   const [toast, setToast] = useState('')
@@ -241,7 +263,25 @@ export default function AIIntel({ user }) {
   const [bootstrapCmd, setBootstrapCmd] = useState(null)
   const [bootstrapMsg, setBootstrapMsg] = useState('')
 
-  useEffect(() => { setPage(1) }, [q, category, source, relatedFilter, reviewStatus])
+  const rangeFrom = rangePreset === 'custom' ? fromDate : presetDate(rangePreset, 'from')
+  const rangeTo = rangePreset === 'custom' ? toDate : presetDate(rangePreset, 'to')
+  const rangeParams = { from: rangeFrom || '', to: rangeTo || '' }
+
+  useEffect(() => { setPage(1); setSelected([]) }, [q, category, source, relatedFilter, reviewStatus, rangeFrom, rangeTo])
+
+  // 批量下载：勾选优先，否则按当前筛选条件导出全部（后端上限 1000 份）
+  const exportDocs = async () => {
+    setExporting(true)
+    try {
+      const ids = selected.length ? `&ids=${encodeURIComponent(selected.join(','))}` : ''
+      const name = await download(`/ai/docs/export${qs({ q, category, judgment_source: source, related: relatedFilter, review_status: reviewStatus, ...rangeParams })}${ids}`)
+      setToast(`已导出：${name}（解压后见 漏洞报告/产品名/）`)
+    } catch (err) {
+      setToast(`导出失败：${err.message}`)
+    } finally {
+      setExporting(false)
+    }
+  }
   useEffect(() => {
     if (!toast) return undefined
     const t = setTimeout(() => setToast(''), 3200)
@@ -250,10 +290,10 @@ export default function AIIntel({ user }) {
 
   const query = qs({
     q, category, judgment_source: source, related: relatedFilter,
-    review_status: reviewStatus, page, pageSize: 20,
+    review_status: reviewStatus, ...rangeParams, page, pageSize: 20,
   })
   const { data, error, loading, reload } = useQuery(
-    () => api.get(`/ai/docs${query}`), [q, category, source, relatedFilter, reviewStatus, page], { interval: 15000 },
+    () => api.get(`/ai/docs${query}`), [q, category, source, relatedFilter, reviewStatus, rangeFrom, rangeTo, page], { interval: 15000 },
   )
   const { data: stats, reload: reloadStats } = useQuery(() => api.get('/ai/stats'), [], { interval: 30000 })
 
@@ -340,6 +380,9 @@ export default function AIIntel({ user }) {
         subtitle="全部漏洞 AI 报告 · AI 相关高亮 · 仅降级文档进入人工审核队列"
         actions={(
           <>
+            <Button variant="accent" onClick={exportDocs} disabled={exporting || loading}>
+              {exporting ? '下载中…' : selected.length ? `↓ 下载已选 ${selected.length} 份` : '↓ 批量下载报告'}
+            </Button>
             {canBootstrap && (
               <Button variant="accent" onClick={() => setShowBootstrap((v) => !v)} disabled={bootstrapBusy}>
                 {bootstrapBusy ? '生成中…' : '✦ 生成报告'}
@@ -390,6 +433,16 @@ export default function AIIntel({ user }) {
           <SelectBox value={source} onChange={setSource} options={SOURCES} placeholder="全部判定来源" />
           <SelectBox value={relatedFilter} onChange={setRelatedFilter} options={RELATED_OPTIONS} placeholder="全部相关性" />
           <SelectBox value={reviewStatus} onChange={setReviewStatus} options={REVIEW_STATUSES} placeholder="全部审核状态" />
+          <SelectBox value={rangePreset} onChange={setRangePreset} options={RANGE_PRESETS} placeholder="生成时间" />
+          {rangePreset === 'custom' && (
+            <>
+              <input type="date" className="form-input toolbar-input" value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)} aria-label="开始日期（按生成时间）" />
+              <span className="mono" style={{ opacity: 0.6 }}>–</span>
+              <input type="date" className="form-input toolbar-input" value={toDate}
+                onChange={(e) => setToDate(e.target.value)} aria-label="结束日期（按生成时间）" />
+            </>
+          )}
         </div>
 
         {!!selected.length && (
@@ -442,7 +495,7 @@ export default function AIIntel({ user }) {
                       <td className="mono cell-time">{item.updated_at || '—'}</td>
                       <td className="row-actions">
                         <button onClick={(e) => { e.stopPropagation(); setDetail(item) }}>审核</button>
-                        <button onClick={(e) => { e.stopPropagation(); download(`/ai/docs/${item.id}/download`, `${item.cve || 'ai-doc'}.md`) }}>下载</button>
+                        <button onClick={(e) => { e.stopPropagation(); download(`/ai/docs/${item.id}/download`, `${item.product || 'ai-doc'}.zip`) }}>下载</button>
                       </td>
                     </tr>
                   ))}

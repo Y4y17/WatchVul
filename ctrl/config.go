@@ -14,17 +14,20 @@ import (
 // AIFilterConfig 控制「AI 相关漏洞」的语义筛选与文档生成。
 // 本地关键词做零成本粗筛，只有候选才送大模型精判；文档生成异步执行。
 type AIFilterConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	BaseURL       string   `yaml:"base_url" json:"base_url"`
-	APIKey        string   `yaml:"api_key" json:"api_key"`
-	Model         string   `yaml:"model" json:"model"`
-	TimeoutSec    int      `yaml:"timeout_sec" json:"timeout_sec"`
-	Keywords      []string `yaml:"keywords" json:"keywords"`
-	DocDir        string   `yaml:"doc_dir" json:"doc_dir"`
-	GenerateDoc   bool     `yaml:"generate_doc" json:"generate_doc"`
-	IncludePlugin bool     `yaml:"include_plugin" json:"include_plugin"`
-	FullScan      bool     `yaml:"full_scan" json:"full_scan"`
-	MinConfidence float64  `yaml:"min_confidence" json:"min_confidence"`
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// PushOnlyRelated 为 true 时，只有 AI 判定相关的漏洞才推送；
+	// 非相关漏洞照常入库并生成报告（待审核），但不会推送。nil 表示默认开启。
+	PushOnlyRelated *bool    `yaml:"push_only_related" json:"push_only_related"`
+	BaseURL         string   `yaml:"base_url" json:"base_url"`
+	APIKey          string   `yaml:"api_key" json:"api_key"`
+	Model           string   `yaml:"model" json:"model"`
+	TimeoutSec      int      `yaml:"timeout_sec" json:"timeout_sec"`
+	Keywords        []string `yaml:"keywords" json:"keywords"`
+	DocDir          string   `yaml:"doc_dir" json:"doc_dir"`
+	GenerateDoc     bool     `yaml:"generate_doc" json:"generate_doc"`
+	IncludePlugin   bool     `yaml:"include_plugin" json:"include_plugin"`
+	FullScan        bool     `yaml:"full_scan" json:"full_scan"`
+	MinConfidence   float64  `yaml:"min_confidence" json:"min_confidence"`
 	// FetchRefs 控制是否抓取参考链接正文供模型深度分析；nil 表示默认开启。
 	FetchRefs *bool `yaml:"fetch_refs" json:"fetch_refs"`
 	// RefTimeoutSec 单个参考链接抓取超时（秒），默认 8 秒。
@@ -101,6 +104,11 @@ func (c *WatchVulnAppConfig) Init() {
 	}
 	if len(c.Sources) == 0 {
 		c.Sources = []string{"avd", "chaitin", "nox", "oscs", "threatbook", "seebug", "struts2", "kev", "venustech", "nvd"}
+	}
+	if c.AIFilter.PushOnlyRelated == nil {
+		// 默认开启「仅推送 AI 相关漏洞」，显式配置为 false 可恢复全量推送
+		on := true
+		c.AIFilter.PushOnlyRelated = &on
 	}
 	if c.AIFilter.TimeoutSec <= 0 {
 		c.AIFilter.TimeoutSec = 30

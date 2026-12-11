@@ -41,7 +41,7 @@ function colName(index) {
   return name
 }
 
-function makeZip(files) {
+export function createZip(files) {
   const locals = []
   const centrals = []
   let offset = 0
@@ -168,7 +168,7 @@ export function createXlsx({ headers, rows, sheetName = 'Sheet1' }) {
 <sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets>
 </workbook>`
 
-  return makeZip([
+  return createZip([
     { name: '[Content_Types].xml', data: CONTENT_TYPES },
     { name: '_rels/.rels', data: ROOT_RELS },
     { name: 'xl/workbook.xml', data: workbook },

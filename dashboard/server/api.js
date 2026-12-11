@@ -31,35 +31,62 @@ import {
   restoreBackup as restoreDatabase,
   getBackupSchedule, runBackupNow, startBackupScheduler, stopBackupScheduler,
 } from './backup.js'
-import { createXlsx } from './xlsx.js'
+import { createXlsx, createZip } from './xlsx.js'
 import { getReports } from './reports.js'
 
 /* ---------- AI 情报 ---------- */
+
+const sanitizeFileName = (s) => String(s ?? '').trim().replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g, '_').trim()
+
+// 按字节截断但不切断 UTF-8 字符
+function truncateBytes(s, max) {
+  const buf = Buffer.from(s, 'utf8')
+  if (buf.length <= max) return s
+  let cut = buf.subarray(0, max).toString('utf8')
+  // Buffer.toString 对截断的多字节序列会替换为 U+FFFD，逐个去掉
+  while (cut.endsWith('\uFFFD')) cut = cut.slice(0, -1)
+  return cut.replace(/[ \-_]+$/, '')
+}
+
+/** AI 报告所属产品名（用于 ZIP 内文件夹名），与文件名中的产品段保持一致。 */
+function aiDocProduct(row) {
+  const doc = parseJSON(row.doc_json, null) || {}
+  const id = sanitizeFileName(row.cve || row.vuln_key || `ai-doc-${row.id}`)
+  let product = sanitizeFileName(doc.product || row.product || row.cve)
+  if (!product || product === 'ai') product = id || 'unknown'
+  return truncateBytes(product, 40) || 'unknown'
+}
 
 /**
  * AI 情报文档下载文件名：产品名-漏洞名-漏洞编号.md
  * 与 Go 端 buildDocFileName 规则一致：中段各截断 40 字节（UTF-8 安全），编号完整保留。
  */
-function aiDocFileName(row) {
-  const sanitize = (s) => String(s ?? '').trim().replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g, '_').trim()
-  // 按字节截断但不切断 UTF-8 字符
-  const truncateBytes = (s, max) => {
-    const buf = Buffer.from(s, 'utf8')
-    if (buf.length <= max) return s
-    let cut = buf.subarray(0, max).toString('utf8')
-    // Buffer.toString 对截断的多字节序列会替换为 U+FFFD，逐个去掉
-    while (cut.endsWith('\uFFFD')) cut = cut.slice(0, -1)
-    return cut.replace(/[ \-_]+$/, '')
-  }
+function aiDocFileName(row, product) {
   const doc = parseJSON(row.doc_json, null) || {}
-  const id = sanitize(row.cve || row.vuln_key || `ai-doc-${row.id}`)
-  let product = sanitize(doc.product || row.product || row.cve)
-  let name = sanitize(doc.name || row.title || 'vuln')
-  if (!product || product === 'ai') product = id || 'unknown'
+  const id = sanitizeFileName(row.cve || row.vuln_key || `ai-doc-${row.id}`)
+  let name = sanitizeFileName(doc.name || row.title || 'vuln')
   if (!name) name = 'vuln'
-  product = truncateBytes(product, 40) || 'unknown'
   name = truncateBytes(name, 40) || 'vuln'
-  return `${product}-${name}-${id || 'unknown'}`
+  return `${product || aiDocProduct(row)}-${name}-${id || 'unknown'}`
+}
+
+/**
+ * 批量导出 ZIP 内的文件清单。
+ * 结构：漏洞报告/产品名/产品名-漏洞名-编号.md；同名文件自动加序号避免覆盖。
+ */
+export function buildAIDocExportFiles(rows, { root = '漏洞报告' } = {}) {
+  const used = new Set()
+  return rows.map((row) => {
+    const product = aiDocProduct(row)
+    const base = aiDocFileName(row, product)
+    // root 为空时（单条下载）压缩包内直接是 产品名/文件名；批量导出则多一层「漏洞报告」根目录
+    const prefix = root ? `${root}/` : ''
+    let name = `${prefix}${product}/${base}.md`
+    let n = 2
+    while (used.has(name)) name = `${prefix}${product}/${base}-${n++}.md`
+    used.add(name)
+    return { name, data: Buffer.from(row.doc_markdown || '', 'utf8') }
+  })
 }
 
 function aiDocRow(r) {
@@ -190,7 +217,8 @@ function syncAIDocFile(row, markdown) {
   }
 }
 
-function getAIDocs(params) {
+/** AI 报告列表与批量下载共用同一套筛选条件，保证「所见即所得」。 */
+function aiDocFilter(params) {
   const where = []
   const args = []
   if (params.q) {
@@ -203,9 +231,23 @@ function getAIDocs(params) {
     args.push(Number(params.related))
   }
   if (params.category) { where.push('category = ?'); args.push(params.category) }
+  if (params.judgment_source) { where.push('judgment_source = ?'); args.push(params.judgment_source) }
   if (params.status) { where.push('status = ?'); args.push(params.status) }
   if (params.review_status) { where.push('review_status = ?'); args.push(params.review_status) }
-  const wsql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+  // 报告生成时间范围（YYYY-MM-DD，含边界），created_at 为本地时间字符串
+  if (params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from)) {
+    where.push('substr(created_at, 1, 10) >= ?')
+    args.push(params.from)
+  }
+  if (params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to)) {
+    where.push('substr(created_at, 1, 10) <= ?')
+    args.push(params.to)
+  }
+  return { wsql: where.length ? `WHERE ${where.join(' AND ')}` : '', args }
+}
+
+function getAIDocs(params) {
+  const { wsql, args } = aiDocFilter(params)
   const total = db.prepare(`SELECT count(*) n FROM web_ai_docs ${wsql}`).get(...args).n
   const pageSize = Math.max(1, Math.min(200, Number(params.pageSize) || 20))
   const page = Math.max(1, Number(params.page) || 1)
@@ -575,6 +617,18 @@ function sendXlsx(res, buffer, filename) {
   res.writeHead(200, {
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'Content-Disposition': `attachment; filename="${filename}"`,
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+  })
+  res.end(buffer)
+}
+
+/** ZIP 下载：RFC 5987 保留中文文件名，ASCII 回退避免老浏览器乱码。 */
+function sendZip(res, buffer, filename) {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${ascii}.zip"; filename*=UTF-8''${encodeURIComponent(filename + '.zip')}`,
     'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store',
   })
@@ -1377,6 +1431,25 @@ export const server = createServer(async (req, res) => {
       if (!permit(user, 'vuln.read', res)) return
       return ok(res, getAIDocs(params))
     }
+    // 批量导出 AI 报告 ZIP：勾选优先（ids），否则按当前筛选条件导出全部
+    if (p === '/api/ai/docs/export' && method === 'GET') {
+      if (!permit(user, 'vuln.read', res)) return
+      const rawIds = String(params.ids || '')
+      const ids = [...new Set(rawIds.split(',').map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0))].slice(0, 1000)
+      let rows
+      if (ids.length) {
+        const marks = ids.map(() => '?').join(',')
+        rows = db.prepare(`SELECT * FROM web_ai_docs WHERE id IN (${marks}) ORDER BY id DESC`).all(...ids)
+      } else {
+        const { wsql, args } = aiDocFilter(params)
+        rows = db.prepare(`SELECT * FROM web_ai_docs ${wsql} ORDER BY id DESC LIMIT 1000`).all(...args)
+      }
+      if (!rows.length) return fail(res, 404, '没有符合筛选条件的 AI 报告可导出')
+      const files = buildAIDocExportFiles(rows)
+      audit(user, 'ai.doc-export', 'ai-docs', `导出 ${rows.length} 份报告 ZIP${ids.length ? '（勾选）' : '（筛选条件）'}`)
+      return sendZip(res, createZip(files), '漏洞报告')
+    }
     if (p === '/api/ai/stats' && method === 'GET') {
       if (!permit(user, 'vuln.read', res)) return
       return ok(res, getAIStats())
@@ -1510,15 +1583,11 @@ export const server = createServer(async (req, res) => {
       if (!permit(user, 'vuln.read', res)) return
       const row = db.prepare('SELECT * FROM web_ai_docs WHERE id = ?').get(Number(m[1]))
       if (!row) return fail(res, 404, '情报文档不存在')
-      const name = aiDocFileName(row)
-      // RFC 5987 用 UTF-8 文件名，同时给一个 ASCII 回退名以兼容老浏览器。
-      const asciiFallback = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
-      res.writeHead(200, {
-        'Content-Type': 'text/markdown; charset=utf-8',
-        'Content-Disposition': `attachment; filename="${asciiFallback}.md"; filename*=UTF-8''${encodeURIComponent(name + '.md')}`,
-        'Cache-Control': 'no-store',
-      })
-      return res.end(row.doc_markdown || '')
+      // 单个下载：产品名.zip，解压后为 产品名/产品名-漏洞名-编号.md
+      const product = aiDocProduct(row)
+      const files = buildAIDocExportFiles([row], { root: '' })
+      audit(user, 'ai.doc-download', `ai-doc:${row.id}`, `${product} / ${row.cve || row.vuln_key}`)
+      return sendZip(res, createZip(files), product)
     }
     m = p.match(/^\/api\/ai\/docs\/(\d+)$/)
     if (m && method === 'GET') {

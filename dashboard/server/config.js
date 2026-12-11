@@ -146,7 +146,7 @@ function setBool(text, key, value) {
 
 /* ---------- ai_filter 段解析与生成 ---------- */
 
-const AI_BOOL_KEYS = ['enabled', 'generate_doc', 'include_plugin', 'full_scan']
+const AI_BOOL_KEYS = ['enabled', 'push_only_related', 'generate_doc', 'include_plugin', 'full_scan']
 const AI_NUM_KEYS = ['timeout_sec', 'min_confidence']
 const AI_STR_KEYS = ['base_url', 'model', 'api_key', 'doc_dir']
 
@@ -174,6 +174,7 @@ function getAIFilter({ reveal = false } = {}) {
   }
   const result = {
     enabled: out.enabled ?? false,
+    push_only_related: out.push_only_related ?? true,
     base_url: out.base_url || '',
     model: out.model || 'qwen2.5:14b',
     api_key: out.api_key || '',
@@ -192,6 +193,7 @@ function getAIFilter({ reveal = false } = {}) {
 function serializeAIFilter(cfg, comments = []) {
   const lines = ['ai_filter:']
   lines.push(`  enabled: ${cfg.enabled ? 'true' : 'false'}`)
+  lines.push(`  push_only_related: ${cfg.push_only_related === false ? 'false' : 'true'}`)
   lines.push(`  base_url: ${quote(cfg.base_url || '')}`)
   lines.push(`  model: ${quote(cfg.model || 'qwen2.5:14b')}`)
   lines.push(`  api_key: ${quote(cfg.api_key || '')}`)

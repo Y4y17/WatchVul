@@ -240,10 +240,24 @@ test('API 集成：认证 / 限速 / 会话 / schema', async (t) => {
   const aiDetail = await call('/ai/docs/1', { cookie })
   assert.equal(aiDetail.status, 200)
   assert.equal(aiDetail.json.data.product, 'Dify')
+  // 按报告生成时间（created_at）筛选
+  const aiRangeIn = await call('/ai/docs?from=2026-12-03&to=2026-12-03', { cookie })
+  assert.equal(aiRangeIn.json.data.total, 1)
+  const aiRangeOut = await call('/ai/docs?from=2026-12-04', { cookie })
+  assert.equal(aiRangeOut.json.data.total, 0)
   const aiDownload = await fetch(base + '/ai/docs/1/download', { headers: { Cookie: cookie } })
   assert.equal(aiDownload.status, 200)
-  assert.match(aiDownload.headers.get('content-disposition') || '', /CVE-2026-0001\.md/)
-  assert.ok((await aiDownload.text()).includes('暂无公开 POC'))
+  // 单条下载改为 产品名.zip，解压后 产品名/产品名-漏洞名-编号.md
+  assert.match(aiDownload.headers.get('content-disposition') || '', /Dify\.zip/)
+  const aiZip = Buffer.from(await aiDownload.arrayBuffer())
+  assert.equal(aiZip.subarray(0, 4).toString('hex'), '504b0304') // ZIP 魔数
+  assert.ok(aiZip.includes(Buffer.from('Dify/Dify-Dify RCE-CVE-2026-0001.md', 'utf8')))
+  assert.ok(aiZip.includes(Buffer.from('暂无公开 POC', 'utf8')))
+  // 批量导出：勾选优先，否则按筛选条件
+  const aiExport = await fetch(base + '/ai/docs/export?related=1', { headers: { Cookie: cookie } })
+  assert.equal(aiExport.status, 200)
+  const aiExportZip = Buffer.from(await aiExport.arrayBuffer())
+  assert.ok(aiExportZip.includes(Buffer.from('漏洞报告/Dify/Dify-Dify RCE-CVE-2026-0001.md', 'utf8')))
   const aiStats = await call('/ai/stats', { cookie })
   assert.equal(aiStats.status, 200)
   assert.equal(aiStats.json.data.related, 1)

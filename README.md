@@ -51,6 +51,7 @@
 ```yaml
 ai_filter:
   enabled: true                # 总开关，关闭则完全走原有推送逻辑
+  push_only_related: true      # 只推送 AI 判定相关的漏洞（非相关仍入库并生成报告）
   base_url: "http://10.0.0.5:8000/v1"   # OpenAI 兼容接口地址
   model: "qwen2.5:14b"         # 模型名
   api_key: ""                  # 内网模型无需鉴权可留空

@@ -1,18 +1,53 @@
 package grab
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/imroc/req/v3"
 	"github.com/kataras/golog"
 	"github.com/pkg/errors"
 	"github.com/zema1/watchvuln/util"
-	"strings"
-	"time"
 )
 
 const OSCSPageSize = 10
+
+// oscsAPIBase 便于测试替换；生产环境固定为官网。
+var oscsAPIBase = "https://www.oscs1024.com"
+
+// errOSCSNoData 表示接口业务成功但条目数据为空（已下架/不可访问）。
+var errOSCSNoData = errors.New("oscs detail data is empty")
+
+// decodeOSCSJSON 在反序列化前拦截异常响应：非 200、HTML/非 JSON、
+// 空 body、非 JSON 开头的内容都不交给解析器，避免产生误导性的解析错误。
+func decodeOSCSJSON(resp *req.Response, target any) error {
+	if resp == nil {
+		return errors.New("nil response")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
+	}
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if ct != "" && !strings.Contains(ct, "json") {
+		return fmt.Errorf("unexpected content-type %q", ct)
+	}
+	body := bytes.TrimSpace(resp.Bytes())
+	if len(body) == 0 {
+		return errors.New("empty response body")
+	}
+	if body[0] != '{' && body[0] != '[' {
+		return fmt.Errorf("non-JSON response: %.40s", string(body))
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	return nil
+}
 
 type OSCSCrawler struct {
 	client *req.Client
@@ -76,8 +111,8 @@ func (t *OSCSCrawler) getPageCount(ctx context.Context) (int, error) {
 			if err != nil {
 				return !errors.Is(err, context.Canceled)
 			}
-			if err = resp.UnmarshalJson(&body); err != nil {
-				t.log.Warnf("unmarshal json error, %s", err)
+			if err = decodeOSCSJSON(resp, &body); err != nil {
+				t.log.Warnf("invalid list response, %s", err)
 				return true
 			}
 			if body.Code != 200 || !body.Success {
@@ -90,7 +125,7 @@ func (t *OSCSCrawler) getPageCount(ctx context.Context) (int, error) {
 			}
 			return false
 		}).
-		Post("https://www.oscs1024.com/oscs/v1/intelligence/list")
+		Post(oscsAPIBase + "/oscs/v1/intelligence/list")
 	if err != nil {
 		return 0, err
 	}
@@ -114,13 +149,13 @@ func (t *OSCSCrawler) parsePage(ctx context.Context, page int) ([]*VulnInfo, err
 	resp, err := t.client.R().
 		SetContext(ctx).
 		SetBodyBytes(t.buildListBody(page, OSCSPageSize)).
-		Post("https://www.oscs1024.com/oscs/v1/intelligence/list")
+		Post(oscsAPIBase + "/oscs/v1/intelligence/list")
 	if err != nil {
 		return nil, err
 	}
 	var body oscsListResp
-	if err = resp.UnmarshalJson(&body); err != nil {
-		return nil, err
+	if err = decodeOSCSJSON(resp, &body); err != nil {
+		return nil, fmt.Errorf("invalid list response on page %d: %w", page, err)
 	}
 	results := make([]*VulnInfo, 0, len(body.Data.Data))
 	for _, d := range body.Data.Data {
@@ -146,7 +181,10 @@ func (t *OSCSCrawler) parsePage(ctx context.Context, page int) ([]*VulnInfo, err
 		tags = append(tags, eventType)
 		info, err := t.parseSingeVuln(ctx, d.Mps)
 		if err != nil {
-			if !errors.Is(err, context.Canceled) {
+			if errors.Is(err, errOSCSNoData) {
+				// 条目已下架或详情数据被清空：静默跳过，不刷 ERROR
+				t.log.Debugf("skip OSCS vuln %s: %v", d.Mps, err)
+			} else if !errors.Is(err, context.Canceled) {
 				t.log.Errorf("failed to parse %s, %s", d.Url, err)
 			}
 			continue
@@ -174,16 +212,19 @@ func (t *OSCSCrawler) parseSingeVuln(ctx context.Context, mps string) (*VulnInfo
 	resp, err := t.client.R().
 		SetContext(ctx).
 		SetBodyString(fmt.Sprintf(`{"vuln_no":"%s"}`, mps)).
-		Post("https://www.oscs1024.com/oscs/v1/vdb/info")
+		Post(oscsAPIBase + "/oscs/v1/vdb/info")
 	if err != nil {
 		return nil, err
 	}
 	var respBody oscsDetailResp
-	if err = resp.UnmarshalJson(&respBody); err != nil {
-		return nil, err
+	if err = decodeOSCSJSON(resp, &respBody); err != nil {
+		return nil, fmt.Errorf("invalid detail response for %s: %w", mps, err)
 	}
-	if respBody.Code != 200 || !respBody.Success || len(respBody.Data) == 0 {
-		return nil, fmt.Errorf("response error %s", respBody.Info)
+	if respBody.Code != 200 || !respBody.Success {
+		return nil, fmt.Errorf("response error %s (code=%d, success=%v)", respBody.Info, respBody.Code, respBody.Success)
+	}
+	if len(respBody.Data) == 0 {
+		return nil, fmt.Errorf("%w: %s", errOSCSNoData, mps)
 	}
 	data := respBody.Data[0]
 	severity := Low

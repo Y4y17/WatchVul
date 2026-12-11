@@ -61,6 +61,7 @@ export default function Settings({ user }) {
     try {
       await api.patch('/ai/config', {
         enabled: !!aiForm.enabled,
+        push_only_related: aiForm.push_only_related !== false,
         base_url: aiForm.base_url,
         model: aiForm.model,
         api_key: aiForm.api_key,
@@ -357,7 +358,7 @@ export default function Settings({ user }) {
         <>
           {aiQuery.error && <p className="form-error" role="alert">加载失败：{aiQuery.error}</p>}
           <p className="notice-line mono">
-            流程：本地词典粗筛（零成本）→ 内网大模型语义精判 → AI 相关漏洞额外打标并生成情报文档。判定结果只影响文档生成，不拦截普通漏洞推送。
+            流程：本地词典粗筛（零成本）→ 内网大模型语义精判 → AI 相关漏洞打标并生成情报文档。开启「仅推送 AI 相关」后，非 AI 漏洞照常入库和生成报告，但不会推送。
           </p>
           {aiTest && <p className={`notice-line mono ${aiTest.ok ? 'is-ok' : 'is-error'}`}>{aiTest.text}</p>}
           {!aiForm ? <p className="panel-empty mono">LOADING AI CONFIG…</p> : (
@@ -365,7 +366,7 @@ export default function Settings({ user }) {
               <Panel title="模型接入" code="MODEL ENDPOINT">
                 <div className="switch-list">
                   <div className="switch-row">
-                    <div><strong>启用 AI 筛选</strong><p>开启后为 AI 相关漏洞额外生成情报文档；不会影响普通漏洞推送</p></div>
+                    <div><strong>启用 AI 筛选</strong><p>开启后进行 AI 语义判定并生成情报文档；与「仅推送 AI 相关」配合可过滤普通漏洞推送</p></div>
                     <Switch checked={!!aiForm.enabled} onChange={(v) => setAI('enabled', v)} disabled={!isAdmin} />
                   </div>
                 </div>
@@ -385,6 +386,10 @@ export default function Settings({ user }) {
 
               <Panel title="筛选策略" code="SCREENING POLICY">
                 <div className="switch-list">
+                  <div className="switch-row">
+                    <div><strong>仅推送 AI 相关漏洞</strong><p>开启后非 AI 相关漏洞只入库和生成报告（待审核），不推送钉钉；需保持「启用 AI 筛选」开启</p></div>
+                    <Switch checked={aiForm.push_only_related !== false} onChange={(v) => setAI('push_only_related', v)} disabled={!isAdmin} />
+                  </div>
                   <div className="switch-row">
                     <div><strong>可接入 AI 的产品也算</strong><p>例如能配置 AI 插件、接入大模型的应用</p></div>
                     <Switch checked={!!aiForm.include_plugin} onChange={(v) => setAI('include_plugin', v)} disabled={!isAdmin} />

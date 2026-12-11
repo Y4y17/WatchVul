@@ -104,6 +104,19 @@ test('updateConfig 自愈历史被写成字符串 "true"/"false" 的布尔', asy
   assert.match(text, /^  full_scan: false$/m)
 })
 
+test('ai_filter.push_only_related 缺键默认 true 且可写回 false', async () => {
+  fs.writeFileSync(cfgPath, base, 'utf8')
+  const { getConfig, updateConfig } = await import('./config.js?bust=ai-related')
+  assert.equal(getConfig().ai_filter.push_only_related, true)
+
+  updateConfig({ ai_filter: { push_only_related: false } })
+  assert.match(fs.readFileSync(cfgPath, 'utf8'), /^\s+push_only_related: false$/m)
+  assert.equal(getConfig().ai_filter.push_only_related, false)
+
+  updateConfig({ ai_filter: { push_only_related: true } })
+  assert.equal(getConfig().ai_filter.push_only_related, true)
+})
+
 test('cnvd_cookie 写入、掩码返回与掩码值保留', async () => {
   // base 没有 proxy 行，覆盖「缺键追加」路径
   fs.writeFileSync(cfgPath, base, 'utf8')

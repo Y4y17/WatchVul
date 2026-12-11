@@ -84,7 +84,7 @@ sudo env HOST_WEB_PORT=8080 HOST_API_PORT=8888 bash docker/install.sh
 ## 推送过滤规则
 
 - `cve_cvss_min: 7.0`：带 CVE 编号且已标注 CVSS 评分的漏洞，评分低于 7.0 不推送；未评分的漏洞不受限制。
-- `ai_filter.enabled` 只控制 AI 情报文档是否生成，**不拦截普通漏洞推送**；非 AI 相关漏洞照常走钉钉等渠道。
+- `ai_filter.enabled` 开启 AI 语义判定与情报文档生成；`ai_filter.push_only_related: true`（默认）时，**只有 AI 判定相关的漏洞才推送**，非相关漏洞照常入库并生成待审核报告，但不推钉钉。设为 `false` 可恢复全量推送。
 
 可在 Web「设置 → 运行参数」修改评分门槛，「设置 → AI 筛选」管理 AI 判定；保存后采集器约 2 秒热加载。
 

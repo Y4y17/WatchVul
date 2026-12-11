@@ -134,6 +134,7 @@ type collectStats struct {
 	AIFound          int
 	AIGenerated      int
 	AIDegraded       int
+	SkippedNonAI     int
 	Pushed           int
 	SkippedFiltered  int
 	SkippedDuplicate int
@@ -161,8 +162,8 @@ func (s *collectStats) summary() string {
 	if s == nil {
 		return ""
 	}
-	return fmt.Sprintf("候选 %d · AI报告 %d · AI降级 %d · 推送 %d · 重复跳过 %d · 已推送跳过 %d · 过滤跳过 %d · 推送失败 %d",
-		s.Found, s.AIGenerated, s.AIDegraded, s.Pushed, s.SkippedDuplicate, s.SkippedPushed, s.SkippedFiltered, s.PushFailed)
+	return fmt.Sprintf("候选 %d · AI报告 %d · AI降级 %d · 非AI跳过 %d · 推送 %d · 重复跳过 %d · 已推送跳过 %d · 过滤跳过 %d · 推送失败 %d",
+		s.Found, s.AIGenerated, s.AIDegraded, s.SkippedNonAI, s.Pushed, s.SkippedDuplicate, s.SkippedPushed, s.SkippedFiltered, s.PushFailed)
 }
 
 // Bridge 是 Go 采集器与 Web 控制台之间的只读数据桥。

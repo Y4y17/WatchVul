@@ -76,6 +76,8 @@ pusher:
 ai_filter:
   # 总开关：关闭后完全走原有推送逻辑，不调用大模型
   enabled: false
+  # 仅推送 AI 判定相关的漏洞；非相关照常入库并生成报告，但不推送
+  push_only_related: true
   # 内网大模型地址，例如 http://10.0.0.5:8000/v1
   base_url: ""
   # 模型名，例如 qwen2.5:14b / deepseek-v3 / gpt-4o-mini
